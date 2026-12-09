@@ -342,3 +342,32 @@ QLabel[cssClass="threshold-value"] {{
     color: {NORD8}; font-weight: bold;
 }}
 '''
+
+# AD-HOST layout additions; common controls above remain the shared standard.
+GLOBAL_STYLE += f'''
+        QDialog, QTabWidget::pane, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {NORD6}; }}
+        QTabWidget::pane {{ border: 1px solid {NORD4}; border-radius: 5px; }}
+        QTabBar::tab {{ padding: 10px 22px; background: {NORD5}; color: {NORD3}; }}
+        QTabBar::tab:selected {{ background: {NORD8}; color: {NORD0}; }}
+        QProgressBar {{ border: 1px solid {NORD4}; border-radius: 4px; text-align: center; min-height: 18px; background: white; }}
+        QProgressBar::chunk {{ background: {NORD10}; border-radius: 3px; }}
+        QLabel[cssClass="error"] {{ color: {NORD11}; }}
+        QLabel[cssClass="field-label"] {{ font-weight: bold; color: {NORD3}; }}
+        QLabel[cssClass="field-hint"] {{ color: {NORD3}; }}
+        QLabel[cssClass="summary"] {{ background: {NORD6}; border-radius: 4px; padding: 7px 10px; }}
+        QFrame#cursorReadout {{ background: white; border: 1px solid {NORD4}; border-radius: 5px; }}
+        QLabel[cssClass="readout-heading"] {{ color: {NORD3}; font-size: 9pt; padding: 3px 8px; background: {NORD5}; }}
+        QLabel[cssClass="readout-name"] {{ font-weight: bold; padding: 3px 8px; }}
+        QLabel[cssClass="readout-value"] {{ font-family: "Consolas", "DejaVu Sans Mono", monospace; padding: 3px 8px; }}
+        QLabel[readoutRow="A"] {{ color: {NORD10}; background: #F2F6FA; }}
+        QLabel[readoutRow="B"] {{ color: #A35689; background: #FAF5F8; }}
+        QLabel[readoutRow="delta"] {{ background: {NORD5}; font-weight: bold; }}
+
+        QFrame[cssClass="status-strip"] {{ background: white; border: 1px solid {NORD4}; border-radius: 6px; }}
+        QLabel[cssClass="status-caption"] {{ color: {NORD3}; font-size: 9pt; }}
+        QLabel[cssClass="status-value"] {{ color: {NORD10}; font-weight: bold; }}
+        QLabel[cssClass="status-value"][statusTone="error"] {{ color: {NORD11}; }}
+        QLabel[cssClass="status-detail"] {{ color: {NORD3}; font-size: 9pt; }}
+        QProgressBar[cssClass="status-progress"] {{ min-height: 4px; max-height: 4px; border-radius: 2px; background: {NORD6}; }}
+        QProgressBar[cssClass="status-progress"]::chunk {{ border-radius: 2px; background: {NORD8}; }}
+'''

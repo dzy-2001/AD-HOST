@@ -58,6 +58,8 @@ def run(v28=False):
             assert not controller.session.snapshot()['completed']
             assert 'GET' not in [c for c,t in board.commands]
             assert window.actions['read'].isEnabled() and not window.actions['start'].isEnabled()
+            assert window.connection_state.text()=='已连接' and window.state.text()=='待手动读取'
+            assert window.progress.value()==0 and '保持供电' in window.notice.text()
             for row,names in enumerate((('configure','start','force','read'),('cancel','release','stop_repeat'))):
                 for col,name in enumerate(names):
                     assert window.acquisition_actions.itemAtPosition(row,col).widget() is window.actions[name]
@@ -69,6 +71,8 @@ def run(v28=False):
             window.actions['read'].click()
             pump(app,lambda:controller.session.snapshot()['completed']==1);controller.refresh()
             assert not (Path(directory)/'archives').exists()
+            assert window.read_state.text()=='读取完成'
+            assert '待保存 1 条' in window.metrics.text()
             path=Path(controller.session.snapshot()['last_path']);assert path.read_bytes()==b'08000ABC'*(10000 if v28 else 10001)
             window.latest_button.click();wave=controller.waveforms[-1]
             pump(app,lambda:wave.recording is not None and not wave.busy)

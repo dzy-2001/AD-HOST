@@ -9,6 +9,7 @@ from ..models.v26_protocol import AcquisitionSettings,reason_text
 from ..models.v26_session import V26Session
 from ..models.archives import ArchiveJob
 from ..models.calibration import CALIBRATION
+from ..models.status import present_status
 
 
 class AcquisitionController(QObject):
@@ -16,7 +17,7 @@ class AcquisitionController(QObject):
         super().__init__(view);self.view=view;self.session=None;self.waveforms=[];self.closing=False
         self.meter=None;self.last_sample=0;self.last_log='';self.last_error='';self.rate=0
         self.cache=tempfile.TemporaryDirectory(prefix='AD-HOST-');self.records={};self.archive_job=None
-        self.cleanup_done=False
+        self.cleanup_done=False;self.disconnecting=False
         view.connect_requested.connect(self.connect_device);view.disconnect_requested.connect(self.disconnect)
         view.action_requested.connect(self.action);view.command_requested.connect(self.send_command)
         view.plot_requested.connect(self.open_plot);view.close_requested.connect(self.request_close)
@@ -36,19 +37,21 @@ class AcquisitionController(QObject):
         try:
             config=CaptureConfig(v.host.text().strip(),v.port.value(),Path(self.cache.name),queue_chunks=int(v.buffer.currentText()))
             self.collect_records()
-            self.session=V26Session(config,progress_timeout=v.timeout.value());self.session.start()
+            self.session=V26Session(config,progress_timeout=v.timeout.value());self.disconnecting=False
+            v.clear_notice();self.session.start()
             self.meter=RateMeter(time.monotonic());self.last_sample=0;self.rate=0;self.last_error='';self.refresh()
         except (ValueError,OSError) as exc:v.show_error(exc)
 
     def disconnect(self):
-        if self.session:self.session.stop()
+        if self.session:
+            self.disconnecting=True;self.session.stop();self.view.clear_notice();self.refresh()
 
     def action(self,name):
         try:
             if self.session is None or self.closing:raise ValueError('请先连接设备')
             config=AcquisitionSettings(**self.view.values()) if name in ('configure','start') else None
             self.session.submit(name,config,repeat=self.view.repeat.isChecked() if name=='start' else False)
-            self.refresh()
+            self.view.clear_notice();self.refresh()
         except (ValueError,RuntimeError) as exc:self.view.show_error(exc)
 
     def send_command(self,text):
@@ -98,7 +101,7 @@ class AcquisitionController(QObject):
             self.view.show_error('请选择软件临时目录以外的存档位置，避免退出时清理存档。');return
         self.view.output.setText(parent)
         self.archive_job=ArchiveJob(source,parent);self.archive_job.start()
-        self.view.notice.setText('正在保存选中的波形记录…');self.update_selected_record()
+        self.view.show_notice('正在保存选中的波形记录…',timeout_ms=0);self.update_selected_record()
 
     def poll_archive(self):
         job=self.archive_job
@@ -109,7 +112,7 @@ class AcquisitionController(QObject):
             record=self.records[str(job.source)];record['archive']=str(job.path)
             row=list(self.records).index(str(job.source))
             self.view.record_list.item(row).setText(f'记录 {row+1} · '+job.path.parent.name+' · 已保存')
-            self.view.notice.setText('已存档')
+            self.view.show_notice('已存档')
         self.update_selected_record()
 
     def request_close(self):
@@ -137,10 +140,11 @@ class AcquisitionController(QObject):
         v.connect_button.setEnabled(not alive);v.disconnect_button.setEnabled(alive)
         for w in v.connection_widgets:w.setEnabled(not alive)
         if not self.session:
+            v.update_status(present_status(None,alive=False))
             text=json.dumps(dict(calibration=CALIBRATION,waveform=[w.diagnostics for w in self.waveforms if not w.closed],messages=v.diagnostic_messages),ensure_ascii=False,indent=2)
             if text!=self.last_log and v.update_diagnostics(text):self.last_log=text
             return
-        s=self.session.snapshot();v.state.setText(s['phase'])
+        s=self.session.snapshot()
         if s['state']=='connecting':
             v.rate_status.setText('读取中…')
         elif s.get('status_error'):
@@ -151,21 +155,24 @@ class AcquisitionController(QObject):
             v.rate_status.setText(f"设置 {s['status']['CFG_RATE_MSPS']} · 本次 {s['status'].get('ACTIVE_RATE_MSPS','—')} MSPS")
         else:v.rate_status.setText('未返回采样率 · 默认 100 MSPS')
         for action,key in (('configure','can_start'),('start','can_start'),('force','can_force'),('cancel','can_cancel'),('read','can_read'),('release','can_release')):
-            v.actions[action].setEnabled(bool(s[key]))
-        v.actions['stop_repeat'].setEnabled(s['repeat'])
+            v.actions[action].setEnabled(alive and not self.disconnecting and bool(s[key]))
+        v.actions['stop_repeat'].setEnabled(alive and not self.disconnecting and s['repeat'])
         for w in v.config_widgets:w.setEnabled(not alive or bool(s['can_start']))
-        query=s['state']=='connected' and not s['busy'] and not s['receiving']
+        query=alive and not self.disconnecting and s['state']=='connected' and not s['busy'] and not s['receiving']
         for w in v.query_buttons+[v.send_button]:w.setEnabled(query)
         now=time.monotonic()
         if now-self.last_sample>=1:
             self.rate=self.meter.sample(now,s['rx_bytes'])['instant'] if self.meter else 0;self.last_sample=now
-        v.metrics.setText(f'{self.rate/1e6:.2f} MB/s · 已接收 {s["received"]/1e6:.2f} MB · 完成 {s["completed"]} 条')
-        v.progress.setValue(int(s['received']/max(1,s['expected'])*1000))
-        st=s['status'];v.trigger.setText('触发：'+(reason_text(st['REASON']) if st.get('REASON') else '—'))
-        if s['error'] and s['error']!=self.last_error:v.show_error(s['error']);self.last_error=s['error']
-        elif not s['error'] and self.last_error:
-            self.last_error='';v.notice.setText('设备状态已恢复');v.notice.setProperty('cssClass','')
-            v.notice.style().unpolish(v.notice);v.notice.style().polish(v.notice)
+        presentation=present_status(s,alive=alive,rate=self.rate,disconnecting=self.disconnecting)
+        v.update_status(presentation)
+        endpoint=f'{self.session.config.host}:{self.session.config.port}'
+        v.connection_detail.setText('TCP · '+endpoint);v.connection_detail.setToolTip(endpoint)
+        pending=sum(not record['archive'] for record in self.records.values())
+        v.metrics.setText(f'本地记录 {len(self.records)} 条 · 待保存 {pending} 条 · 已存档 {len(self.records)-pending} 条')
+        st=s['status']
+        v.trigger.setText('触发：'+(reason_text(st['REASON']) if alive and st.get('REASON') else '—'))
+        if s['error'] and s['error']!=self.last_error:v.log_error(s['error'])
+        self.last_error=s['error']
         diagnostics=dict(device=s['diagnostics'],status=s['status'],calibration=CALIBRATION,
                          transfer={k:s[k] for k in ('expected','received','written','pending','buffer_bytes','completed')},
                          waveform=[w.diagnostics for w in self.waveforms if not w.closed],messages=v.diagnostic_messages)
@@ -174,7 +181,8 @@ class AcquisitionController(QObject):
 
     def close(self):
         if self.closing:return
-        self.closing=True;self.view.centralWidget().setEnabled(False);self.view.notice.setText('正在停止接收并关闭数据文件…')
+        self.closing=True;self.view.centralWidget().setEnabled(False)
         self.disconnect()
+        self.view.notice_state.set_context('正在停止接收并关闭数据文件…');self.view.clear_notice()
         for waveform in self.waveforms:waveform.close()
         self.refresh()
