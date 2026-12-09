@@ -46,7 +46,7 @@ class MainWindow(QMainWindow):
         self.read_state=QLabel();self.read_detail=QLabel()
         for col,(title,value,detail) in enumerate((('连接状态',self.connection_state,self.connection_detail),
                 ('采集状态',self.state,self.stage_detail),('读取进度',self.read_state,self.read_detail))):
-            heading=QHBoxLayout();caption=QLabel(title);caption.setProperty('cssClass','status-caption')
+            heading=QHBoxLayout();caption=QLabel(title+'：');caption.setProperty('cssClass','status-caption')
             value.setProperty('cssClass','status-value');value.setTextFormat(Qt.TextFormat.PlainText)
             value.setMinimumWidth(0);value.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
             heading.addWidget(caption);heading.addWidget(value,1);status_grid.addLayout(heading,0,col)
