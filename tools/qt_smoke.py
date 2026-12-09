@@ -69,7 +69,7 @@ def run(v28=False):
                 output=Path(screenshots);output.mkdir(parents=True,exist_ok=True)
                 window.grab().save(str(output/'pending-manual-read.png'))
             window.actions['read'].click()
-            pump(app,lambda:controller.session.snapshot()['completed']==1);controller.refresh()
+            pump(app,lambda:controller.session.snapshot()['completed']==1 and controller.session.snapshot()['can_start']);controller.refresh()
             assert not (Path(directory)/'archives').exists()
             assert window.read_state.text()=='读取完成'
             assert '待保存 1 条' in window.metrics.text()
