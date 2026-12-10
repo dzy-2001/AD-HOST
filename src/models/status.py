@@ -13,6 +13,9 @@ class StatusPresentation:
     progress: int = 0
     hint: str = '请输入设备地址并连接，或打开已有波形。'
     tone: str = 'info'
+    connection_color: str = 'gray'
+    stage_color: str = 'gray'
+    speed: str = ''
 
 
 def brief_error(message):
@@ -31,6 +34,7 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         return result
     if not alive or state in ('failed','finished'):
         result.connection='连接失败' if state=='failed' else '已断开'
+        result.connection_color='red' if state=='failed' or s.get('error') else 'gray'
         result.stage='已停止';result.stage_detail='设备状态需重新连接确认'
         result.read='未在读取';result.read_detail='本地波形仍可查看与保存'
         result.hint='已断开连接；可重新连接，或查看和保存本地波形。'
@@ -41,19 +45,21 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         result.connection='正在连接';result.stage='正在核对设备'
         result.stage_detail='读取版本与采集状态';result.hint='正在连接并读取设备状态，请稍候。'
         return result
-    result.connection='已连接'
+    result.connection='已连接';result.connection_color='green'
     error=s.get('status_error') or s.get('error')
     if error or st.get('STATUS',0)&ERROR_MASK:
         result.stage='状态不可用' if s.get('status_error') else '需要处理'
         result.stage_detail='请查看设备诊断';result.hint=brief_error(error or '设备报告异常')
-        result.tone='error';return result
+        result.tone='error';result.stage_color='red';return result
+    result.stage_color='green'
     if s.get('receiving'):
         result.stage='正在写入暂存' if s.get('phase')=='完成写盘' else '正在读取波形'
         result.stage_detail='读取期间暂停状态查询'
         expected=s.get('expected',0);received=s.get('received',0)
         result.progress=min(1000,max(0,int(received/max(1,expected)*1000)))
         result.read=f'{result.progress/10:.1f}%'
-        result.read_detail=f'{received/1e6:.2f} / {expected/1e6:.2f} MB · {max(0,rate)/1e6:.2f} MB/s'
+        result.speed=f'{max(0,rate)/1e6:.2f} MB/s'
+        result.read_detail=f'{received/1e6:.2f} / {expected/1e6:.2f} MB · {result.speed}'
         result.hint='波形正在写入本机暂存；读取完成后可查看并选择保存。'
         return result
     if s.get('busy'):
@@ -65,6 +71,7 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         result.read='等待读取';result.read_detail='点击“读取设备记录”'
         result.hint='停止脉冲输出后点击“读取设备记录”；采样板保持供电。'
         if not s.get('can_read'):
+            result.stage_color='red'
             result.stage='记录待处理';result.stage_detail='当前记录尚不可读取'
             result.hint='请查看设备诊断，确认记录状态后读取或丢弃。'
         return result
@@ -82,6 +89,7 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
             result.stage='等待阈值触发';result.stage_detail='任一启用通道满足条件即触发'
             result.hint='等待信号满足触发条件；可取消当前采集。'
         else:
+            result.stage_color='gray'
             result.stage='设备正在等待触发';result.stage_detail='本次采集配置尚未确认'
             result.hint='设备已有采集任务，请在诊断页核对状态。'
         return result
@@ -92,6 +100,7 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         result.stage='可准备采集';result.stage_detail='设置参数后点击“准备采集”'
         result.hint='确认采样与触发设置后，点击“准备采集”。'
     else:
+        result.stage_color='gray'
         result.stage='设备未就绪';result.stage_detail='请查看设备诊断'
         result.hint='设备尚不可采集，请在诊断页核对状态。'
     if s.get('completed') and s.get('expected') and s.get('received',0)>=s['expected']:

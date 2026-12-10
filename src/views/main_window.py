@@ -2,9 +2,9 @@
 from pathlib import Path
 from PyQt6.QtCore import pyqtSignal,QTimer,Qt
 from PyQt6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QLineEdit,
-                             QTabWidget,QCheckBox,QProgressBar,QTextEdit,QFileDialog,QScrollArea,QListWidget,QMessageBox,QFrame,QSizePolicy)
+                             QTabWidget,QCheckBox,QProgressBar,QTextEdit,QFileDialog,QScrollArea,QListWidget,QMessageBox,QFrame)
 from .widgets.controls import button,card,spin,combo
-from .widgets.theme import icon
+from .widgets.theme import icon,status_icon
 from .widgets.branding import application_icon
 from ..models.calibration import voltage_from_adc,current_from_adc
 from ..models.status import NoticeState,brief_error,present_status
@@ -22,7 +22,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__();self.allow_close=False;self.diagnostic_messages=[]
-        self.setWindowTitle('AD-HOST 0.6.7 · 采集与波形');self.setWindowIcon(application_icon())
+        self.setWindowTitle('AD-HOST 0.6.8 · 采集与波形');self.setWindowIcon(application_icon())
         self.resize(1180,870);self.setMinimumSize(950,680)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(18,14,18,12)
         title=QLabel('AD-HOST  /  双通道采集');title.setProperty('cssClass','title');layout.addWidget(title)
@@ -39,22 +39,22 @@ class MainWindow(QMainWindow):
         self.browse_button.clicked.connect(self.choose_directory)
         self.connect_button.clicked.connect(self.connect_requested.emit);self.disconnect_button.clicked.connect(self.disconnect_requested.emit)
         self.status_strip=QFrame();self.status_strip.setProperty('cssClass','status-strip')
-        status_grid=QGridLayout(self.status_strip);status_grid.setContentsMargins(14,8,14,8)
-        status_grid.setHorizontalSpacing(24);status_grid.setVerticalSpacing(3)
-        self.connection_state=QLabel();self.connection_detail=QLabel('TCP 连接')
-        self.state=QLabel();self.stage_detail=QLabel()
-        self.read_state=QLabel();self.read_detail=QLabel()
-        for col,(title,value,detail) in enumerate((('连接状态',self.connection_state,self.connection_detail),
-                ('采集状态',self.state,self.stage_detail),('读取进度',self.read_state,self.read_detail))):
-            heading=QHBoxLayout();caption=QLabel(title+'：');caption.setProperty('cssClass','status-caption')
+        status_row=QHBoxLayout(self.status_strip);status_row.setContentsMargins(12,6,12,6);status_row.setSpacing(24)
+        self.connection_state=QLabel();self.state=QLabel();self.read_state=QLabel()
+        self.connection_indicator=QLabel();self.acquisition_indicator=QLabel()
+        for title,value,indicator in (('连接',self.connection_state,self.connection_indicator),
+                                     ('采集',self.state,self.acquisition_indicator),
+                                     ('读取',self.read_state,None)):
+            group=QHBoxLayout();group.setSpacing(6)
+            if indicator is not None:
+                indicator.setFixedSize(14,14);indicator.setAlignment(Qt.AlignmentFlag.AlignCenter);group.addWidget(indicator)
+            caption=QLabel(title+'：');caption.setProperty('cssClass','status-caption');group.addWidget(caption)
             value.setProperty('cssClass','status-value');value.setTextFormat(Qt.TextFormat.PlainText)
-            value.setMinimumWidth(0);value.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
-            heading.addWidget(caption);heading.addWidget(value,1);status_grid.addLayout(heading,0,col)
-            detail.setProperty('cssClass','status-detail');detail.setWordWrap(True);detail.setMinimumWidth(0)
-            status_grid.addWidget(detail,1,col);status_grid.setColumnStretch(col,1)
+            value.setWordWrap(False);group.addWidget(value);group.addStretch()
+            status_row.addLayout(group,1)
         self.progress=QProgressBar();self.progress.setRange(0,1000);self.progress.setValue(0)
         self.progress.setTextVisible(False);self.progress.setProperty('cssClass','status-progress')
-        self.progress.setFixedHeight(6);status_grid.addWidget(self.progress,2,2)
+        self.progress.setFixedSize(70,6);group.addWidget(self.progress)
         layout.addWidget(self.status_strip)
         self.tabs=QTabWidget();layout.addWidget(self.tabs,1)
         acquire,acq=self.page('采集与触发','sliders-h',with_footer=True);records,rec=self.page('记录与波形','chart-line');diag,dia=self.page('设备诊断','stethoscope')
@@ -127,16 +127,13 @@ class MainWindow(QMainWindow):
         for col in range(4):self.acquisition_actions.setColumnStretch(col,1)
         self.actions['read'].setToolTip('采集完成后手动发送 GET；停止脉冲输出后再读取，采样板保持供电。')
         self.actions['stop_repeat'].setToolTip('不再准备下一组；当前采集或读取继续，设备已有记录保留。')
-        widget,box=card('本次采集与本地记录');acq.addWidget(widget)
-        self.trigger=QLabel('触发：—');self.trigger.setWordWrap(True);box.addWidget(self.trigger)
-        self.metrics=QLabel('本地记录 0 条');self.metrics.setWordWrap(True);box.addWidget(self.metrics)
         acq.addStretch()
         note=QLabel('先查看，再保存。');note.setWordWrap(True);rec.addWidget(note)
         self.path=QLineEdit();self.path.setReadOnly(True);self.path.setPlaceholderText('尚无采集记录');rec.addWidget(self.path)
         self.record_list=QListWidget();self.record_list.setMinimumHeight(110);rec.addWidget(self.record_list)
         row=QHBoxLayout();rec.addLayout(row)
-        self.plot_button=button('选择 HEX / 波形查看','chart-line','primary');row.addWidget(self.plot_button)
         self.latest_button=button('查看选中记录','history');row.addWidget(self.latest_button)
+        self.plot_button=button('选择 HEX / 波形查看','chart-line','primary');row.addWidget(self.plot_button)
         self.save_record_button=button('保存选中记录','save','success');row.addWidget(self.save_record_button);row.addStretch()
         self.save_record_button.clicked.connect(self.save_requested.emit)
         self.plot_button.clicked.connect(lambda:self.plot_requested.emit(False));self.latest_button.clicked.connect(lambda:self.plot_requested.emit(True))
@@ -225,12 +222,16 @@ class MainWindow(QMainWindow):
 
     def update_status(self,status):
         self.connection_state.setText(status.connection);self.state.setText(status.stage)
-        self.stage_detail.setText(status.stage_detail);self.read_state.setText(status.read)
-        self.read_detail.setText(status.read_detail);self.progress.setValue(status.progress)
-        for label in (self.connection_state,self.state):
-            tone='error' if status.tone=='error' else 'info'
-            if label.property('statusTone')!=tone:
-                label.setProperty('statusTone',tone);label.style().unpolish(label);label.style().polish(label)
+        self.state.setToolTip(status.stage_detail)
+        self.read_state.setText(status.read+(' · '+status.speed if status.speed else ''))
+        self.read_state.setToolTip(status.read_detail);self.progress.setToolTip(status.read_detail)
+        self.progress.setValue(status.progress)
+        meanings={'gray':'未连接或等待确认','green':'正常','red':'异常'}
+        for indicator,color,text in ((self.connection_indicator,status.connection_color,'连接：'+status.connection),
+                                     (self.acquisition_indicator,status.stage_color,'采集：'+status.stage)):
+            if indicator.property('statusColor')!=color:
+                indicator.setProperty('statusColor',color);indicator.setPixmap(status_icon(color).pixmap(12,12))
+            indicator.setToolTip(text+' · '+meanings[color]);indicator.setAccessibleName(text)
         self.notice_state.set_context(status.hint,status.tone);self.render_notice()
 
     def render_notice(self):

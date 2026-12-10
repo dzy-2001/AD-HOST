@@ -72,7 +72,7 @@ def run(v28=False):
             pump(app,lambda:controller.session.snapshot()['completed']==1 and controller.session.snapshot()['can_start']);controller.refresh()
             assert not (Path(directory)/'archives').exists()
             assert window.read_state.text()=='读取完成'
-            assert '待保存 1 条' in window.metrics.text()
+            assert window.record_list.count()==1 and '待保存' in window.record_list.item(0).text()
             path=Path(controller.session.snapshot()['last_path']);assert path.read_bytes()==b'08000ABC'*(10000 if v28 else 10001)
             window.latest_button.click();wave=controller.waveforms[-1]
             pump(app,lambda:wave.recording is not None and not wave.busy)
@@ -113,6 +113,8 @@ def run(v28=False):
             if screenshots:
                 output=Path(screenshots);output.mkdir(parents=True,exist_ok=True);app.processEvents();wave.view.canvas.draw()
                 window.grab().save(str(output/'main.png'));wave.view.grab().save(str(output/'waveform.png'))
+                window.tabs.setCurrentIndex(1);app.processEvents();window.grab().save(str(output/'records.png'))
+                window.tabs.setCurrentIndex(0);app.processEvents()
                 window.mode.setCurrentIndex(1);app.processEvents()
                 window.grab().save(str(output/'main-auto.png'))
                 window.mode.setCurrentIndex(0)

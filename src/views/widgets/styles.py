@@ -26,6 +26,9 @@ NORD12 = "#D08770" # 橙色 (特殊警告色)
 NORD13 = "#EBCB8B" # 黄色 (Warning - 暂停、警告)
 NORD14 = "#A3BE8C" # 绿色 (Success - 运行、启动、正常)
 
+# Status indicator colors use the same shared palette.
+STATUS_COLORS = {'red': NORD11, 'gray': NORD3, 'green': NORD14}
+
 # =================================================================
 # 集中式 QSS 样式字典
 # =================================================================
@@ -366,8 +369,6 @@ GLOBAL_STYLE += f'''
         QFrame[cssClass="status-strip"] {{ background: white; border: 1px solid {NORD4}; border-radius: 6px; }}
         QLabel[cssClass="status-caption"] {{ color: {NORD3}; font-size: 9pt; }}
         QLabel[cssClass="status-value"] {{ color: {NORD10}; font-weight: bold; }}
-        QLabel[cssClass="status-value"][statusTone="error"] {{ color: {NORD11}; }}
-        QLabel[cssClass="status-detail"] {{ color: {NORD3}; font-size: 9pt; }}
         QProgressBar[cssClass="status-progress"] {{ min-height: 4px; max-height: 4px; border-radius: 2px; background: {NORD6}; }}
         QProgressBar[cssClass="status-progress"]::chunk {{ border-radius: 2px; background: {NORD8}; }}
 '''

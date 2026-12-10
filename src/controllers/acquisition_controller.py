@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from PyQt6.QtCore import QObject,QTimer
 from ..models.core import CaptureConfig,RateMeter
-from ..models.v26_protocol import AcquisitionSettings,reason_text
+from ..models.v26_protocol import AcquisitionSettings
 from ..models.v26_session import V26Session
 from ..models.archives import ArchiveJob
 from ..models.calibration import CALIBRATION
@@ -166,11 +166,7 @@ class AcquisitionController(QObject):
         presentation=present_status(s,alive=alive,rate=self.rate,disconnecting=self.disconnecting)
         v.update_status(presentation)
         endpoint=f'{self.session.config.host}:{self.session.config.port}'
-        v.connection_detail.setText('TCP · '+endpoint);v.connection_detail.setToolTip(endpoint)
-        pending=sum(not record['archive'] for record in self.records.values())
-        v.metrics.setText(f'本地记录 {len(self.records)} 条 · 待保存 {pending} 条 · 已存档 {len(self.records)-pending} 条')
-        st=s['status']
-        v.trigger.setText('触发：'+(reason_text(st['REASON']) if alive and st.get('REASON') else '—'))
+        v.connection_state.setToolTip('TCP · '+endpoint)
         if s['error'] and s['error']!=self.last_error:v.log_error(s['error'])
         self.last_error=s['error']
         diagnostics=dict(device=s['diagnostics'],status=s['status'],calibration=CALIBRATION,

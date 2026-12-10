@@ -22,11 +22,21 @@ class QtStatusTests(unittest.TestCase):
         self.assertEqual(w.connection_state.text(),'未连接')
         self.assertEqual(w.state.text(),'未开始')
         self.assertNotIn('就绪',w.notice.text())
+        self.assertEqual(w.connection_indicator.property('statusColor'),'gray')
+        self.assertEqual(w.acquisition_indicator.property('statusColor'),'gray')
+        self.assertFalse(w.connection_indicator.pixmap().isNull())
+        self.assertFalse(hasattr(w,'metrics'));self.assertFalse(hasattr(w,'trigger'))
         w.resize(950,680);self.app.processEvents()
         for item in [w.status_strip,w.notice,*w.actions.values()]:
             self.assertTrue(w.centralWidget().rect().contains(item.mapTo(w.centralWidget(),item.rect().center())))
         for item in (w.connection_state,w.state,w.read_state):
             self.assertGreaterEqual(item.width(),item.fontMetrics().horizontalAdvance(item.text()))
+        self.assertLessEqual(w.status_strip.height(),40)
+        centers=[label.mapTo(w.status_strip,label.rect().center()).y() for label in (w.connection_state,w.state,w.read_state)]
+        self.assertLessEqual(max(centers)-min(centers),1)
+        w.tabs.setCurrentIndex(1);self.app.processEvents()
+        self.assertLess(w.latest_button.x(),w.plot_button.x())
+        self.assertLess(w.plot_button.x(),w.save_record_button.x())
         for page in range(3):
             w.tabs.setCurrentIndex(page);self.app.processEvents()
             self.assertTrue(w.status_strip.isVisible())
@@ -50,6 +60,8 @@ class QtStatusTests(unittest.TestCase):
         w=self.window;w.show_error('存档失败');self.assertEqual(w.notice.property('cssClass'),'error')
         w.show_notice('已存档');self.assertNotEqual(w.notice.property('cssClass'),'error')
         w.update_status(present_status({'state':'connected','status_error':'TST 被设备拒绝'},alive=True))
+        self.assertEqual(w.connection_indicator.property('statusColor'),'green')
+        self.assertEqual(w.acquisition_indicator.property('statusColor'),'red')
         w.show_notice('指令已提交')
         self.assertIn('TST 被设备拒绝',w.notice.text())
         w.update_status(present_status({'state':'connected','can_start':True,'status':{}},alive=True))

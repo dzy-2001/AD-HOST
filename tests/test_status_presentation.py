@@ -10,6 +10,18 @@ def connected(**changes):
 
 
 class StatusPresentationTests(unittest.TestCase):
+    def test_indicators_distinguish_connection_and_acquisition_errors(self):
+        idle=present_status(None,alive=False)
+        self.assertEqual((getattr(idle,'connection_color',None),getattr(idle,'stage_color',None)),('gray','gray'))
+        ready=present_status(connected(),alive=True)
+        self.assertEqual((ready.connection_color,ready.stage_color),('green','green'))
+        diagnostic=present_status(connected(status_error='TST 被设备拒绝'),alive=True)
+        self.assertEqual((diagnostic.connection_color,diagnostic.stage_color),('green','red'))
+        failed=present_status(connected(state='failed',error='连接失败'),alive=False)
+        self.assertEqual(failed.connection_color,'red')
+        closed=present_status(connected(state='finished'),alive=False)
+        self.assertEqual((closed.connection_color,closed.stage_color),('gray','gray'))
+
     def test_initial_state_does_not_claim_device_is_ready(self):
         result=present_status(None,alive=False)
         self.assertEqual(result.connection,'未连接')
