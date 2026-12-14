@@ -60,7 +60,7 @@ def run(v28=False):
             assert window.actions['read'].isEnabled() and not window.actions['start'].isEnabled()
             assert window.connection_state.text()=='已连接' and window.state.text()=='待手动读取'
             assert window.progress.value()==0 and '保持供电' in window.notice.text()
-            for row,names in enumerate((('configure','start','force','read'),('cancel','release','stop_repeat'))):
+            for row,names in enumerate((('configure','start','force','read'),('cancel','release','stop_repeat','reset'))):
                 for col,name in enumerate(names):
                     assert window.acquisition_actions.itemAtPosition(row,col).widget() is window.actions[name]
                     assert window.tabs.widget(0).isAncestorOf(window.actions[name])

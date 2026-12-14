@@ -32,6 +32,14 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         result.connection='正在断开';result.stage='正在停止'
         result.stage_detail='等待接收线程退出';result.hint='正在断开连接，请稍候。'
         return result
+    reset=s.get('reset_state','')
+    if state!='failed' and (reset in ('sent','acknowledged','unconfirmed') or reset=='sending' and alive):
+        result.connection='正在复位' if alive else '待重新连接'
+        result.stage='已停止';result.stage_detail='设备重启后重新连接'
+        result.read='未在读取';result.read_detail='已接收的本地记录保留'
+        prefix='正在发送 RST' if reset=='sending' else '设备已确认 RST' if reset=='acknowledged' else 'RST 已发送'
+        result.hint=prefix+'；请等待控制板重启后重新连接。'
+        return result
     if not alive or state in ('failed','finished'):
         result.connection='连接失败' if state=='failed' else '已断开'
         result.connection_color='red' if state=='failed' or s.get('error') else 'gray'
@@ -46,9 +54,9 @@ def present_status(snapshot, *, alive, rate=0, disconnecting=False):
         result.stage_detail='读取版本与采集状态';result.hint='正在连接并读取设备状态，请稍候。'
         return result
     result.connection='已连接';result.connection_color='green'
-    error=s.get('status_error') or s.get('error')
+    error=(s.get('error') if reset=='rejected' else '') or s.get('status_error') or s.get('error')
     if error or st.get('STATUS',0)&ERROR_MASK:
-        result.stage='状态不可用' if s.get('status_error') else '需要处理'
+        result.stage='复位被拒绝' if reset=='rejected' else '状态不可用' if s.get('status_error') else '需要处理'
         result.stage_detail='请查看设备诊断';result.hint=brief_error(error or '设备报告异常')
         result.tone='error';result.stage_color='red';return result
     result.stage_color='green'

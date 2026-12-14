@@ -154,7 +154,7 @@ class AcquisitionController(QObject):
         elif 'CFG_RATE_MSPS' in s['status']:
             v.rate_status.setText(f"设置 {s['status']['CFG_RATE_MSPS']} · 本次 {s['status'].get('ACTIVE_RATE_MSPS','—')} MSPS")
         else:v.rate_status.setText('未返回采样率 · 默认 100 MSPS')
-        for action,key in (('configure','can_start'),('start','can_start'),('force','can_force'),('cancel','can_cancel'),('read','can_read'),('release','can_release')):
+        for action,key in (('configure','can_start'),('start','can_start'),('force','can_force'),('cancel','can_cancel'),('read','can_read'),('release','can_release'),('reset','can_reset')):
             v.actions[action].setEnabled(alive and not self.disconnecting and bool(s[key]))
         v.actions['stop_repeat'].setEnabled(alive and not self.disconnecting and s['repeat'])
         for w in v.config_widgets:w.setEnabled(not alive or bool(s['can_start']))

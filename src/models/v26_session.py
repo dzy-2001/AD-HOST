@@ -32,7 +32,7 @@ class V26Session:
         self.configured=None;self.active=None;self.managed=False;self.repeating=False;self._repeat_stopped=False
         self.receiving=False;self.completed=0;self.last_path='';self.records=[];self.rx=0;self.tx=0
         self.expected=0;self.received=0;self.written=0;self.index=0;self.capture_started=0
-        self._bad_metadata=0;self._next_poll=0
+        self._bad_metadata=0;self._next_poll=0;self.reset_state=''
 
     def _event(self,text):
         with self._lock:self._events.append({'time':datetime.now().isoformat(timespec='seconds'),'message':str(text)})
@@ -45,6 +45,7 @@ class V26Session:
             available=self.state=='connected' and not self._pending and not self.receiving and not self.status_error
             s=dict(self.status)
             return dict(state=self.state,phase=self.phase,error=self.error,status=s,diagnostics=dict(self.diagnostics),
+                        reset_state=self.reset_state,can_reset=self.state=='connected' and not self._halt.is_set() and not self._pending and not self.receiving,
                         status_error=self.status_error,active_settings=asdict(self.active) if self.active else None,
                         configured=asdict(self.configured) if self.configured else None,
                         repeat=self.repeating,receiving=self.receiving,busy=self._pending,
@@ -73,11 +74,11 @@ class V26Session:
     def wait(self,timeout=None):return self._done.wait(timeout)
 
     def submit(self,action,settings=None,repeat=False,command=None):
-        if action not in ('configure','start','arm','force','cancel','read','release','stop_repeat','query','finit','clear','rate'):
+        if action not in ('configure','start','arm','force','cancel','read','release','stop_repeat','query','finit','clear','rate','reset'):
             raise ValueError('不支持的操作')
         with self._lock:
-            if self.state!='connected':raise RuntimeError('请先连接设备并读取采集状态')
-            if self.status_error and action not in ('query','finit','stop_repeat'):
+            if self.state!='connected' or self._halt.is_set():raise RuntimeError('请先连接设备并读取采集状态')
+            if self.status_error and action not in ('query','finit','stop_repeat','reset'):
                 raise RuntimeError('采集状态不可用，请先在设备诊断中查询 TST；'+self.status_error)
             if action=='stop_repeat':self._repeat_stopped=True;self.repeating=False;self._event('已停止后续记录，当前记录继续完成');return
             if action=='cancel' and self.receiving:
@@ -95,6 +96,7 @@ class V26Session:
             if action=='query' and command not in ('VER','FST','TST','FREG'):raise ValueError(f'上位机不支持指令 {command!r}，未发送；查询可用 VER / FST / TST / FREG')
             if action in ('finit','clear') and (self.managed or self.status.get('STATUS',0)&(2|4)):
                 raise RuntimeError('请先处理当前采集/记录')
+            if action=='reset':self._repeat_stopped=True;self.repeating=False
             if action=='start':self._repeat_stopped=False
             self._pending=True;self._actions.put_nowait((action,settings,repeat,command))
 
@@ -117,19 +119,19 @@ class V26Session:
             if not arg.isascii() or not arg.isdigit():raise ValueError('RATE 需要 1–100 的无符号十进制整数')
             return self.submit('rate',int(arg))
         if sep:raise ValueError('参数配置请使用完整 CFG/ACQ 或 RATE')
-        actions={'ARM':'arm','FORCE':'force','ABORT':'cancel','RELEASE':'release','GET':'read','FINIT':'finit','CLEAR_EVENTS':'clear'}
+        actions={'ARM':'arm','FORCE':'force','ABORT':'cancel','RELEASE':'release','GET':'read','FINIT':'finit','CLEAR_EVENTS':'clear','RST':'reset'}
         if name in actions:return self.submit(actions[name])
         return self.submit('query',command=name)
 
     def _add(self,name,count):
         with self._lock:setattr(self,name,getattr(self,name)+count)
 
-    def _request(self,command,*,report=False):
+    def _request(self,command,*,report=False,on_sent=None):
         payload=command if isinstance(command,bytes) else command.encode('ascii')+b'\r'
         label=payload.decode('ascii').strip()
         report=report or label!='TST'
         if report:self._event('发送 '+label)
-        try:result=self.transport.request(payload)
+        try:result=self.transport.request(payload,on_sent=on_sent)
         except CommandRejected:
             if report:self._event('接收 '+label+'：? (设备拒绝)')
             with self._lock:self.diagnostics[label.split(' ')[0]]='? (设备拒绝)'
@@ -221,7 +223,7 @@ class V26Session:
 
     def _perform(self,action,settings,repeat,command):
         # A status poll may have failed after this action was queued.
-        if self.status_error and action not in ('query','finit','stop_repeat'):
+        if self.status_error and action not in ('query','finit','stop_repeat','reset'):
             raise RuntimeError('采集状态已失效，已取消排队操作；请先手动查询 TST')
         self.error=self.status_error
         if action in ('configure','start'):
@@ -255,6 +257,32 @@ class V26Session:
         elif action=='finit':
             self._request('FINIT');self.configured=None;self.active=None;self._status()
         elif action=='clear':self._request('CLEAR_EVENTS');self._status()
+        elif action=='reset':self._reset_board()
+
+    def _reset_board(self):
+        # RST restarts the controller and may close TCP before an ACK arrives.
+        # Do not retry or resume polling after sending it, including on timeout.
+        with self._lock:
+            self._repeat_stopped=True;self.repeating=False;self.managed=False
+            self.configured=None;self.active=None;self.reset_state='sending'
+        def sent():
+            with self._lock:self.reset_state='sent'
+        try:
+            self._request('RST',on_sent=sent)
+        except CommandRejected:
+            self.reset_state='rejected'
+            raise
+        except (OSError,ValueError) as exc:
+            if self.reset_state!='sent':raise
+            self.reset_state='unconfirmed'
+            self._event('RST 已发送，未收到完整确认：'+str(exc))
+        else:
+            self.reset_state='acknowledged'
+        finally:
+            if self.reset_state in ('sent','acknowledged','unconfirmed'):
+                with self._lock:self.status={};self.status_error='';self.error=''
+                self._event('停止本次会话；等待控制板重启后重新连接，不自动重发 RST')
+                self.stop()
 
     def _arm(self,repeat):
         if self.configured is None:raise ValueError('请先明确应用完整配置')
@@ -331,7 +359,7 @@ class V26Session:
         while any(self.directory.glob(base+'.*')):
             suffix+=1;base=f'{stem}_{suffix}'
         partial=self.directory/(base+'.partial.hex');final=self.directory/(base+'.hex')
-        meta=dict(format_version=4,application='AD-HOST Qt6 0.6.8',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
+        meta=dict(format_version=4,application='AD-HOST Qt6 0.6.9',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
                   sample_rate_hz=record_rate_hz(s),adc_clock_hz=s['RATE'],calibration=dict(CALIBRATION),complete=False,
                   status=s,active_settings=asdict(self.active) if self.active else None,
                   active_configuration_known=self.active is not None,diagnostics=dict(self.diagnostics),

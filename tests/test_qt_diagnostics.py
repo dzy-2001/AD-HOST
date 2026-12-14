@@ -61,6 +61,31 @@ class QtDiagnosticLogTests(unittest.TestCase):
             self.controller.refresh();self.app.processEvents();time.sleep(.005)
         self.controller.refresh();self.app.processEvents()
 
+    def test_reset_button_sends_once_disconnects_and_allows_reconnect(self):
+        from test_reset import ResetBoard
+        board=ResetBoard()
+        try:
+            w=self.window;c=self.controller
+            self.assertFalse(w.actions['reset'].isEnabled())
+            self.assertIs(w.acquisition_actions.itemAtPosition(1,3).widget(),w.actions['reset'])
+            w.host.setText('127.0.0.1');w.port.setValue(board.port);w.connect_button.click()
+            self.pump(lambda:c.session.snapshot()['can_reset'])
+            w.tabs.setCurrentIndex(0);self.app.processEvents()
+            self.assertTrue(w.actions['reset'].isEnabled());w.actions['reset'].click()
+            self.pump(lambda:c.session.wait(0))
+            self.assertEqual([cmd for cmd,t in board.commands].count('RST'),1)
+            self.assertFalse(w.actions['reset'].isEnabled());self.assertTrue(w.connect_button.isEnabled())
+            self.assertIn('重启后重新连接',w.notice.text())
+            self.assertNotEqual(w.notice.property('cssClass'),'error')
+            screenshots=os.environ.get('AD_HOST_SCREENSHOTS')
+            if screenshots:
+                Path(screenshots).mkdir(parents=True,exist_ok=True)
+                w.grab().save(str(Path(screenshots)/'rst-disconnected.png'))
+            w.connect_button.click();self.pump(lambda:c.session.snapshot()['can_start'])
+            self.assertNotIn('RST 已发送',w.notice.text())
+        finally:
+            c.disconnect();self.pump(lambda:c.session.wait(0));board.close()
+
     def test_valid_query_clears_stale_local_error_and_shows_response(self):
         from tools.v26_simulator import Simulator
         board=Simulator(rate_support=True)

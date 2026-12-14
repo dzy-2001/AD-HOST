@@ -22,7 +22,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__();self.allow_close=False;self.diagnostic_messages=[]
-        self.setWindowTitle('AD-HOST 0.6.8 · 采集与波形');self.setWindowIcon(application_icon())
+        self.setWindowTitle('AD-HOST 0.6.9 · 采集与波形');self.setWindowIcon(application_icon())
         self.resize(1180,870);self.setMinimumSize(950,680)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(18,14,18,12)
         title=QLabel('AD-HOST  /  双通道采集');title.setProperty('cssClass','title');layout.addWidget(title)
@@ -120,12 +120,13 @@ class MainWindow(QMainWindow):
         self.acquisition_footer.addLayout(self.acquisition_actions)
         rows=(
             [('configure','应用配置','check',None),('start','准备采集','play','success'),('force','手动触发','bolt','primary'),('read','读取设备记录','download','primary')],
-            [('cancel','取消当前采集','stop','danger'),('release','丢弃设备记录','trash-alt','danger'),('stop_repeat','停止后续记录','pause','warning')],
+            [('cancel','取消当前采集','stop','danger'),('release','丢弃设备记录','trash-alt','danger'),('stop_repeat','停止后续记录','pause','warning'),('reset','RST 复位','redo-alt','warning')],
         )
         for row,items in enumerate(rows):
             for col,(action,text,glyph,css) in enumerate(items):
                 self.acquisition_actions.addWidget(self.action_button(action,text,glyph,css),row,col)
         for col in range(4):self.acquisition_actions.setColumnStretch(col,1)
+        self.actions['reset'].setToolTip('重启控制板，未读设备记录可能丢失；重启后需重新连接。读取数据时不可发送。')
         self.actions['read'].setToolTip('采集完成后手动发送 GET；停止脉冲输出后再读取，采样板保持供电。')
         self.actions['stop_repeat'].setToolTip('不再准备下一组；当前采集或读取继续，设备已有记录保留。')
         acq.addStretch()

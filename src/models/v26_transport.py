@@ -34,8 +34,10 @@ class Transport:
         if self.buffer:raise ValueError('上一条回复后仍有未归属字节，需重连确认状态')
         self.sock.sendall(payload);self.on_tx(len(payload))
 
-    def request(self,payload):
-        self.send(payload);deadline=time.monotonic()+self.command_timeout
+    def request(self,payload,*,on_sent=None):
+        self.send(payload)
+        if on_sent is not None:on_sent()
+        deadline=time.monotonic()+self.command_timeout
         while True:
             found=[(self.buffer.find(marker),marker) for marker in (b'\r\n*',b'\r\n?')]
             found=[item for item in found if item[0]>=0]
