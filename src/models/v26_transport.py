@@ -34,6 +34,12 @@ class Transport:
         if self.buffer:raise ValueError('上一条回复后仍有未归属字节，需重连确认状态')
         self.sock.sendall(payload);self.on_tx(len(payload))
 
+    def send_reset(self):
+        # Emergency RST deliberately abandons the in-flight GET reply. The
+        # protocol worker remains the only socket owner; no reply is parsed.
+        if self.halt.is_set():raise Stopped('连接已关闭')
+        self.sock.sendall(b'RST\r');self.on_tx(4);self.buffer.clear()
+
     def request(self,payload,*,on_sent=None):
         self.send(payload)
         if on_sent is not None:on_sent()
@@ -62,21 +68,22 @@ class RecordWriter:
     def check(self):
         if self.error:raise OSError('写盘失败：'+str(self.error)) from self.error
 
-    def put(self,data,*,finishing=False):
+    def put(self,data,*,finishing=False,check=lambda:None):
         while True:
-            self.check()
+            check();self.check()
             if not finishing and self.halt.is_set():raise Stopped('接收已停止')
             try:self.queue.put(data,timeout=.05);return
             except queue.Full:
                 if time.monotonic()-self.last_progress>self.timeout:raise TimeoutError('写盘长时间无进度')
 
-    def finish(self):
+    def finish(self,*,check=lambda:None):
         # A socket may time out before any payload arrives. Finishing has its
         # own deadline so an idle writer still receives the close sentinel.
         self.last_progress=time.monotonic()
-        if not self.done.is_set():self.put(None,finishing=True)
+        check()
+        if not self.done.is_set():self.put(None,finishing=True,check=check)
         while not self.done.wait(.05):
-            self.check()
+            check();self.check()
             if time.monotonic()-self.last_progress>self.timeout:raise TimeoutError('等待写盘完成超时')
         self.check()
 

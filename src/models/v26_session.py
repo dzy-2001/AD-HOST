@@ -20,6 +20,10 @@ class StatusUnavailable(ValueError):
     """A complete TST reply was rejected or cannot describe acquisition state."""
 
 
+class ResetDuringRead(Stopped):
+    """The user abandoned GET and sent a controller reboot request."""
+
+
 class V26Session:
     def __init__(self,config,*,command_timeout=5,progress_timeout=30,poll_interval=.1):
         self.config=config;self.command_timeout=command_timeout;self.progress_timeout=progress_timeout
@@ -32,7 +36,7 @@ class V26Session:
         self.configured=None;self.active=None;self.managed=False;self.repeating=False;self._repeat_stopped=False
         self.receiving=False;self.completed=0;self.last_path='';self.records=[];self.rx=0;self.tx=0
         self.expected=0;self.received=0;self.written=0;self.index=0;self.capture_started=0
-        self._bad_metadata=0;self._next_poll=0;self.reset_state=''
+        self._bad_metadata=0;self._next_poll=0;self.reset_state='';self._read_reset=threading.Event()
 
     def _event(self,text):
         with self._lock:self._events.append({'time':datetime.now().isoformat(timespec='seconds'),'message':str(text)})
@@ -45,7 +49,7 @@ class V26Session:
             available=self.state=='connected' and not self._pending and not self.receiving and not self.status_error
             s=dict(self.status)
             return dict(state=self.state,phase=self.phase,error=self.error,status=s,diagnostics=dict(self.diagnostics),
-                        reset_state=self.reset_state,can_reset=self.state=='connected' and not self._halt.is_set() and not self._pending and not self.receiving,
+                        reset_state=self.reset_state,can_reset=self.state=='connected' and not self._halt.is_set() and not self._read_reset.is_set() and (self.receiving or not self._pending),
                         status_error=self.status_error,active_settings=asdict(self.active) if self.active else None,
                         configured=asdict(self.configured) if self.configured else None,
                         repeat=self.repeating,receiving=self.receiving,busy=self._pending,
@@ -83,7 +87,11 @@ class V26Session:
             if action=='stop_repeat':self._repeat_stopped=True;self.repeating=False;self._event('已停止后续记录，当前记录继续完成');return
             if action=='cancel' and self.receiving:
                 self.repeating=False;self.stop();return
-            if self.receiving or self._pending:raise RuntimeError('上一条操作尚未完成；GET 中禁止发送控制命令')
+            if action=='reset' and self.receiving:
+                if self._read_reset.is_set():raise RuntimeError('RST 已提交，请等待重启后重新连接')
+                self._repeat_stopped=True;self.repeating=False;self.reset_state='sending'
+                self._read_reset.set();return
+            if self.receiving or self._pending:raise RuntimeError('上一条操作尚未完成；GET 中仅允许强制 RST')
             if action in ('configure','start','arm','rate'):
                 if self.managed or self.repeating or not can_arm(self.status):raise RuntimeError('设备尚未就绪、有未处理记录或仍在重复采集')
                 if action in ('configure','start') and not isinstance(settings,AcquisitionSettings):raise ValueError('缺少完整采集配置')
@@ -285,6 +293,20 @@ class V26Session:
                 self._event('停止本次会话；等待控制板重启后重新连接，不自动重发 RST')
                 self.stop()
 
+    def _check_read_reset(self):
+        if not self._read_reset.is_set() or self.reset_state=='send_failed':return
+        if self.reset_state!='unconfirmed':
+            self._event('中止 GET，发送 RST')
+            try:self.transport.send_reset()
+            except Exception:
+                self.reset_state='send_failed';raise
+            with self._lock:
+                self.reset_state='unconfirmed';self.managed=False
+                self.configured=None;self.active=None;self.status={};self.status_error='';self.error=''
+            self._event('RST 已发送；放弃当前读取，等待控制板重启后重新连接')
+            self.stop()
+        raise ResetDuringRead('RST 强制复位；本次读取未完成')
+
     def _arm(self,repeat):
         if self.configured is None:raise ValueError('请先明确应用完整配置')
         s=self._status()
@@ -355,25 +377,29 @@ class V26Session:
     def _read_record(self):
         s=dict(self.status);validate_record(s,self.active)
         self.index+=1;self.expected=s['HEX_CHARS'];self.received=0;self.written=0;self.capture_started=time.monotonic()
-        self.receiving=True;self.phase='读取波形，已暂停状态查询'
+        with self._lock:self.receiving=True;self.phase='读取波形，已暂停状态查询'
         stem=datetime.now().strftime('%Y%m%d_%H%M');base=stem;suffix=0
         while any(self.directory.glob(base+'.*')):
             suffix+=1;base=f'{stem}_{suffix}'
         partial=self.directory/(base+'.partial.hex');final=self.directory/(base+'.hex')
-        meta=dict(format_version=4,application='AD-HOST Qt6 0.6.9',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
+        meta=dict(format_version=4,application='AD-HOST Qt6 0.7.3',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
                   sample_rate_hz=record_rate_hz(s),adc_clock_hz=s['RATE'],calibration=dict(CALIBRATION),complete=False,
                   status=s,active_settings=asdict(self.active) if self.active else None,
                   active_configuration_known=self.active is not None,diagnostics=dict(self.diagnostics),
                   expected_hex_bytes=self.expected,started_utc=datetime.now(timezone.utc).isoformat())
         writer=None;success=False;failure='';carry=b''
+        def check():
+            self._check_read_reset()
+            if writer:writer.check()
         try:
+            check()
             writer=RecordWriter(partial,self.config.queue_chunks,self._halt,lambda n:self._add('written',n),self.progress_timeout)
-            self.transport.send(b'GET\r');deadline=time.monotonic()+self.progress_timeout
+            check();self.transport.send(b'GET\r');deadline=time.monotonic()+self.progress_timeout
             while self.received<self.expected:
-                writer.check()
+                check()
                 if self.transport.buffer:
                     data=bytes(self.transport.buffer);self.transport.buffer.clear()
-                else:data=self.transport.recv(deadline,'GET 接收进度超时',writer.check)
+                else:data=self.transport.recv(deadline,'GET 接收进度超时',check)
                 deadline=time.monotonic()+self.progress_timeout
                 take=min(len(data),self.expected-self.received);body=data[:take]
                 self.transport.buffer.extend(data[take:])
@@ -382,21 +408,29 @@ class V26Session:
                 if decoded[:end:4].strip(b'0'):raise ValueError('V26 电压/电流高 4 位非零，超出 12 位范围')
                 carry=decoded[end:]
                 for offset in range(0,len(body),self.config.chunk_bytes):
-                    piece=body[offset:offset+self.config.chunk_bytes];writer.put(piece);self._add('received',len(piece))
+                    piece=body[offset:offset+self.config.chunk_bytes];writer.put(piece,check=check);self._add('received',len(piece))
             while len(self.transport.buffer)<3:
-                self.transport.buffer.extend(self.transport.recv(deadline,'GET 结束标志接收进度超时',writer.check))
+                self.transport.buffer.extend(self.transport.recv(deadline,'GET 结束标志接收进度超时',check))
                 deadline=time.monotonic()+self.progress_timeout
             marker=bytes(self.transport.buffer[:3]);del self.transport.buffer[:3]
             if marker!=b'\r\n*' or carry:raise ValueError('GET 长度或结束标志不正确')
             if self.transport.buffer:raise ValueError('GET 结束后有多余数据')
-            self.phase='完成写盘';writer.finish()
+            self.phase='完成写盘';writer.finish(check=check)
             if writer.written!=self.expected:raise OSError('写入长度与记录不一致')
-            success=True
+            # Close the reset-acceptance window atomically with success. A click
+            # accepted before this point must not publish a complete record.
+            with self._lock:
+                check();success=True;self.receiving=False
         except Exception as exc:
+            with self._lock:
+                try:self._check_read_reset()
+                except Exception as reset_exc:exc=reset_exc
+                self.receiving=False
             failure=str(exc)
             if writer:
                 try:writer.finish()
                 except Exception as disk_exc:failure+='；'+str(disk_exc)
+            if isinstance(exc,ResetDuringRead):raise exc
             # Framing failure leaves wire ownership ambiguous; do not resume polling.
             raise ConnectionError(failure) from exc
         finally:

@@ -86,6 +86,27 @@ class QtDiagnosticLogTests(unittest.TestCase):
         finally:
             c.disconnect();self.pump(lambda:c.session.wait(0));board.close()
 
+    def test_reset_button_remains_available_during_get(self):
+        from test_reset import ResetBoard
+        from src.models.v26_protocol import AcquisitionSettings
+        board=ResetBoard(fault='reset_stream')
+        try:
+            w=self.window;c=self.controller
+            w.host.setText('127.0.0.1');w.port.setValue(board.port);w.connect_button.click()
+            self.pump(lambda:c.session.snapshot()['can_start'])
+            c.session.submit('start',AcquisitionSettings(len_mode=1,length=10,mode=1))
+            self.pump(lambda:c.session.snapshot()['can_read']);w.actions['read'].click()
+            self.pump(lambda:c.session.snapshot()['received']>0)
+            self.assertTrue(w.actions['reset'].isEnabled())
+            self.assertFalse(w.actions['start'].isEnabled())
+            w.actions['reset'].click();self.pump(lambda:c.session.wait(0))
+            self.assertEqual([cmd for cmd,t in board.commands].count('RST'),1)
+            self.assertEqual(w.record_list.count(),0)
+            self.assertIn('重新连接',w.notice.text())
+            self.assertTrue(w.connect_button.isEnabled())
+        finally:
+            c.disconnect();self.pump(lambda:c.session.wait(0));board.close()
+
     def test_valid_query_clears_stale_local_error_and_shows_response(self):
         from tools.v26_simulator import Simulator
         board=Simulator(rate_support=True)
