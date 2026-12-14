@@ -95,6 +95,13 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(snap['reset_state'],'rejected');self.assertFalse(snap['repeat'])
         self.assertTrue(snap['can_read']);self.assertEqual(board.arm_count,1)
 
+    def test_later_error_does_not_keep_old_reset_rejection_title(self):
+        board,s=self.connect(reply='reject');self.reset(s);wait(s,lambda x:not x['busy'])
+        s.submit_command('TST');wait(s,lambda x:not x['busy'])
+        s.submit_command('ARM');snap=wait(s,lambda x:not x['busy'])
+        self.assertIn('完整配置',snap['error'])
+        self.assertNotEqual(present_status(snap,alive=True).stage,'复位被拒绝')
+
     def test_send_failure_is_not_reported_as_sent_reset(self):
         board,s=self.connect();send=s.transport.send
         def fail_reset(payload):

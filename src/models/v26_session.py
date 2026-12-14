@@ -225,6 +225,7 @@ class V26Session:
         # A status poll may have failed after this action was queued.
         if self.status_error and action not in ('query','finit','stop_repeat','reset'):
             raise RuntimeError('采集状态已失效，已取消排队操作；请先手动查询 TST')
+        if action!='reset' and self.reset_state=='rejected':self.reset_state=''
         self.error=self.status_error
         if action in ('configure','start'):
             self.phase='写入并核对配置';s=self._status()
