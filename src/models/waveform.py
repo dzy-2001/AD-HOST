@@ -23,7 +23,7 @@ def sample_at(recording,time_ms):
     index=max(0,min(len(recording.samples)-1,int(math.floor(_coordinate(recording,time_ms)+.5))))
     raw=recording.samples[index]
     return SamplePoint(index,(index-(recording.trigger_index or 0))*1000/recording.sample_rate_hz,
-                       voltage_from_adc(int(raw[0])),current_from_adc(int(raw[1])),int(raw[0]),int(raw[1]))
+                       voltage_from_adc(int(raw[0]),recording.calibration),current_from_adc(int(raw[1]),recording.calibration),int(raw[0]),int(raw[1]))
 
 
 def visible_range(recording,left,right):

@@ -18,12 +18,15 @@ def reserve_directory(parent,now=None):
         except FileExistsError:suffix+=1
 
 
-def save_archive(source,parent,*,now=None):
+def save_archive(source,parent,*,now=None,calibration=None):
     source=Path(source)
     meta=json.loads(Path(str(source)+'.json').read_text('utf-8'))
     expected=meta.get('expected_hex_bytes')
     if meta.get('complete') is not True or type(expected) is not int or expected<=0 or source.stat().st_size!=expected:
         raise ValueError('只有已完整接收且长度正确的波形可以存档')
+    if calibration is not None:
+        if 'calibration' in meta:meta.setdefault('capture_calibration',meta['calibration'])
+        meta['calibration']=calibration.to_dict()
     directory=reserve_directory(parent,now)
     target=directory/(directory.name+'.hex')
     partial=directory/(directory.name+'.partial.hex')
@@ -47,14 +50,14 @@ def save_archive(source,parent,*,now=None):
 
 
 class ArchiveJob:
-    def __init__(self,source,parent):
-        self.source=Path(source);self.parent=Path(parent)
+    def __init__(self,source,parent,*,calibration=None):
+        self.source=Path(source);self.parent=Path(parent);self.calibration=calibration
         self.done=threading.Event();self.path=None;self.error=''
         self.thread=threading.Thread(target=self._run,name='waveform-archive',daemon=True)
 
     def start(self):self.thread.start()
 
     def _run(self):
-        try:self.path=save_archive(self.source,self.parent)
+        try:self.path=save_archive(self.source,self.parent,calibration=self.calibration)
         except Exception as exc:self.error=str(exc)
         finally:self.done.set()

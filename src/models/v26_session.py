@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 from .archives import reserve_directory
-from .calibration import CALIBRATION
+from .calibration import ProbeCalibration,DEFAULT_CALIBRATION
 
 from .v26_protocol import (AcquisitionSettings,ERROR_MASK,can_arm,can_get,can_force,
                            can_release,parse_fst,parse_tst,validate_record,record_rate_hz)
@@ -25,8 +25,8 @@ class ResetDuringRead(Stopped):
 
 
 class V26Session:
-    def __init__(self,config,*,command_timeout=5,progress_timeout=30,poll_interval=.1):
-        self.config=config;self.command_timeout=command_timeout;self.progress_timeout=progress_timeout
+    def __init__(self,config,*,command_timeout=5,progress_timeout=30,poll_interval=.1,calibration=DEFAULT_CALIBRATION):
+        self.config=config;self.calibration=calibration;self.command_timeout=command_timeout;self.progress_timeout=progress_timeout
         self.poll_interval=poll_interval
         self.directory=Path(config.output_dir).resolve()
         self._lock=threading.RLock();self._halt=threading.Event();self._done=threading.Event()
@@ -37,6 +37,10 @@ class V26Session:
         self.receiving=False;self.completed=0;self.last_path='';self.records=[];self.rx=0;self.tx=0
         self.expected=0;self.received=0;self.written=0;self.index=0;self.capture_started=0
         self._bad_metadata=0;self._next_poll=0;self.reset_state='';self._read_reset=threading.Event()
+
+    def set_calibration(self,calibration):
+        if not isinstance(calibration,ProbeCalibration):raise ValueError("换算参数无效")
+        with self._lock:self.calibration=calibration
 
     def _event(self,text):
         with self._lock:self._events.append({'time':datetime.now().isoformat(timespec='seconds'),'message':str(text)})
@@ -375,15 +379,16 @@ class V26Session:
         else:self.phase='设备未就绪，请查看诊断'
 
     def _read_record(self):
-        s=dict(self.status);validate_record(s,self.active)
+        with self._lock:s=dict(self.status);calibration=self.calibration
+        validate_record(s,self.active)
         self.index+=1;self.expected=s['HEX_CHARS'];self.received=0;self.written=0;self.capture_started=time.monotonic()
         with self._lock:self.receiving=True;self.phase='读取波形，已暂停状态查询'
         stem=datetime.now().strftime('%Y%m%d_%H%M');base=stem;suffix=0
         while any(self.directory.glob(base+'.*')):
             suffix+=1;base=f'{stem}_{suffix}'
         partial=self.directory/(base+'.partial.hex');final=self.directory/(base+'.hex')
-        meta=dict(format_version=4,application='AD-HOST Qt6 0.7.3',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
-                  sample_rate_hz=record_rate_hz(s),adc_clock_hz=s['RATE'],calibration=dict(CALIBRATION),complete=False,
+        meta=dict(format_version=4,application='AD-HOST Qt6 0.7.4',protocol='V28' if 'ACTIVE_RATE_MSPS' in s else 'V26',
+                  sample_rate_hz=record_rate_hz(s),adc_clock_hz=s['RATE'],calibration=calibration.to_dict(),complete=False,
                   status=s,active_settings=asdict(self.active) if self.active else None,
                   active_configuration_known=self.active is not None,diagnostics=dict(self.diagnostics),
                   expected_hex_bytes=self.expected,started_utc=datetime.now(timezone.utc).isoformat())

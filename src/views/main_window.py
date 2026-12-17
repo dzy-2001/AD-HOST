@@ -4,9 +4,10 @@ from PyQt6.QtCore import pyqtSignal,QTimer,Qt
 from PyQt6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QLineEdit,
                              QTabWidget,QCheckBox,QProgressBar,QTextEdit,QFileDialog,QScrollArea,QListWidget,QMessageBox,QFrame)
 from .widgets.controls import button,card,spin,combo
+from .widgets.calibration_controls import CalibrationControls
 from .widgets.theme import icon,status_icon
 from .widgets.branding import application_icon
-from ..models.calibration import voltage_from_adc,current_from_adc
+from ..models.calibration import voltage_from_adc,current_from_adc,DEFAULT_CALIBRATION
 from ..models.status import NoticeState,brief_error,present_status
 
 
@@ -19,10 +20,11 @@ class MainWindow(QMainWindow):
     save_requested=pyqtSignal()
     close_requested=pyqtSignal()
     settings_changed=pyqtSignal()
+    calibration_changed=pyqtSignal(object)
 
-    def __init__(self):
-        super().__init__();self.allow_close=False;self.diagnostic_messages=[]
-        self.setWindowTitle('AD-HOST 0.7.3 · 采集与波形');self.setWindowIcon(application_icon())
+    def __init__(self,calibration=DEFAULT_CALIBRATION):
+        super().__init__();self.allow_close=False;self.diagnostic_messages=[];self.calibration=calibration
+        self.setWindowTitle('AD-HOST 0.7.4 · 采集与波形');self.setWindowIcon(application_icon())
         self.resize(1180,870);self.setMinimumSize(950,680)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(18,14,18,12)
         title=QLabel('AD-HOST  /  双通道采集');title.setProperty('cssClass','title');layout.addWidget(title)
@@ -86,7 +88,10 @@ class MainWindow(QMainWindow):
         self.rate_status.setProperty('cssClass','field-hint');row.addWidget(self.rate_status,1)
         self.config_widgets.extend([self.len_mode,self.length,self.pre,self.rate])
         self.estimate=QLabel();self.estimate.setWordWrap(True);self.estimate.setProperty('cssClass','summary');box.addWidget(self.estimate)
-        widget,box=card('2  触发条件');acq.addWidget(widget)
+        widget,box=card('2  SMA 换算');acq.addWidget(widget)
+        self.calibration_controls=CalibrationControls(calibration);box.addWidget(self.calibration_controls)
+        self.calibration_controls.applied.connect(self.apply_calibration)
+        widget,box=card('3  触发条件');acq.addWidget(widget)
         row=QHBoxLayout();box.addLayout(row)
         self.mode=combo(['手动触发','自动阈值触发']);self.mode.setMinimumWidth(200)
         label=QLabel('触发模式');label.setBuddy(self.mode);row.addWidget(label);row.addWidget(self.mode)
@@ -195,13 +200,16 @@ class MainWindow(QMainWindow):
         self.length_hint.setText('范围 1–200 ms' if index==0 else '范围 1–20,000,000 点')
         self.length.setMaximum(200 if index==0 else 20_000_000)
 
+    def apply_calibration(self,calibration):
+        self.calibration=calibration;self.update_setting_hints();self.calibration_changed.emit(calibration)
+
     def update_setting_hints(self,*args):
         self.pre_hint.setText(f'触发后占比：{100-self.pre.value()}%')
         self.threshold_settings.setVisible(self.mode.currentIndex()!=0)
         self.mode_hint.setText('准备后点击“手动触发”。' if self.mode.currentIndex()==0
                                else '等待阈值条件。')
-        self.vth_hint.setText(f'{voltage_from_adc(self.vth.value()):+,.3f} V')
-        self.ith_hint.setText(f'{current_from_adc(self.ith.value()):+,.3f} A')
+        self.vth_hint.setText(f'{voltage_from_adc(self.vth.value(),self.calibration):+,.3f} V')
+        self.ith_hint.setText(f'{current_from_adc(self.ith.value(),self.calibration):+,.3f} A')
 
     def values(self):
         return dict(len_mode=self.len_mode.currentIndex(),length=self.length.value(),pre=self.pre.value(),mode=self.mode.currentIndex(),

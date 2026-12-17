@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,Q
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg,NavigationToolbar2QT
 from .widgets.controls import button,spin,combo
+from .widgets.calibration_controls import CalibrationControls
 from .widgets.styles import NORD6,NORD4,NORD10,NORD12,NORD11
 from .widgets.theme import icon
 from .widgets.branding import application_icon
@@ -21,12 +22,16 @@ class WaveformWindow(QMainWindow):
         self.choose_button=button('选择 HEX','folder-open','primary');self.cancel_button=button('取消解析','times','danger')
         row.addWidget(self.choose_button);row.addWidget(self.cancel_button)
         self.details=QLabel('电压 V · 电流 A');self.details.setWordWrap(True);layout.addWidget(self.details)
+        self.calibration_controls=CalibrationControls();layout.addWidget(self.calibration_controls)
+        self.calibration_controls.setToolTip('本波形换算：打开存档时恢复其倍率，可重新调整。')
         self.progress=QProgressBar();self.progress.setRange(0,1000);self.progress.setValue(0);self.progress.setFormat('%p%');layout.addWidget(self.progress)
         row=QHBoxLayout();layout.addLayout(row);self.tools={}
-        for name,text,glyph in [('pan','拖动','hand-paper'),('zoom','框选放大','search-plus'),('measure','双光标','ruler-horizontal'),('home','全貌','expand'),('trigger','触发位置','bolt'),('fit','纵轴适应','arrows-alt-v'),('save','保存图片','image')]:
+        for name,text,glyph in [('pan','拖动','hand-paper'),('zoom','框选放大','search-plus'),('measure','双光标','ruler-horizontal'),('home','全貌','expand'),('trigger','触发位置','bolt'),('fit','纵轴适应','arrows-alt-v'),('save','保存图片','image'),('csv','导出 CSV','file-csv')]:
             b=button(text,glyph);self.tools[name]=b;row.addWidget(b)
             if name in ('pan','zoom','measure'):b.setCheckable(True)
+        self.cancel_export_button=button('取消导出','times');self.cancel_export_button.hide();row.addWidget(self.cancel_export_button)
         row.addStretch()
+        self.export_status=QLabel();self.export_status.hide();layout.addWidget(self.export_status)
         row=QHBoxLayout();layout.addLayout(row);row.addWidget(QLabel('采样点范围 [起点, 终点)'))
         self.start=spin(0,2_147_483_646,0);self.stop=spin(1,2_147_483_647,1);row.addWidget(self.start);row.addWidget(self.stop)
         self.range_button=button('显示范围','crop-alt');row.addWidget(self.range_button);row.addStretch()
@@ -55,7 +60,12 @@ class WaveformWindow(QMainWindow):
     def save_path(self):
         return QFileDialog.getSaveFileName(self,'保存当前波形','waveform.png','PNG 图片 (*.png)')[0]
 
+    def csv_path(self,name):
+        from pathlib import Path
+        return QFileDialog.getSaveFileName(self,'导出完整波形 CSV',str(Path.home()/'Documents'/name),'CSV 波形 (*.csv)')[0]
+
     def set_record_enabled(self,enabled):
+        self.calibration_controls.setEnabled(enabled)
         for w in list(self.tools.values())+[self.range_button,self.start,self.stop,self.cursor_choice]:w.setEnabled(enabled)
 
     def display_curve(self,curve,fit=False):

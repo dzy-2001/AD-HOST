@@ -8,13 +8,14 @@ from ..models.core import CaptureConfig,RateMeter
 from ..models.v26_protocol import AcquisitionSettings
 from ..models.v26_session import V26Session
 from ..models.archives import ArchiveJob
-from ..models.calibration import CALIBRATION
 from ..models.status import present_status
 
 
 class AcquisitionController(QObject):
-    def __init__(self,view):
+    def __init__(self,view,preferences=None):
         super().__init__(view);self.view=view;self.session=None;self.waveforms=[];self.closing=False
+        self.calibration=view.calibration;self.preferences=preferences
+        view.calibration_changed.connect(self.set_calibration)
         self.meter=None;self.last_sample=0;self.last_log='';self.last_error='';self.rate=0
         self.cache=tempfile.TemporaryDirectory(prefix='AD-HOST-');self.records={};self.archive_job=None
         self.cleanup_done=False;self.disconnecting=False
@@ -24,6 +25,16 @@ class AcquisitionController(QObject):
         view.save_requested.connect(self.save_record);view.record_list.currentRowChanged.connect(self.update_selected_record)
         view.settings_changed.connect(self.estimate)
         self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(100);self.estimate()
+
+    def set_calibration(self,calibration):
+        self.calibration=calibration
+        if self.preferences is not None:
+            self.preferences.setValue('probe/voltage',calibration.voltage_multiplier)
+            self.preferences.setValue('probe/current',calibration.current_multiplier);self.preferences.sync()
+        if self.session:self.session.set_calibration(calibration)
+        for wave in self.waveforms:
+            if not wave.closed:wave.set_calibration(calibration,update_default=True)
+        self.view.show_notice('倍率已应用')
 
     def estimate(self):
         try:
@@ -37,7 +48,7 @@ class AcquisitionController(QObject):
         try:
             config=CaptureConfig(v.host.text().strip(),v.port.value(),Path(self.cache.name),queue_chunks=int(v.buffer.currentText()))
             self.collect_records()
-            self.session=V26Session(config,progress_timeout=v.timeout.value());self.disconnecting=False
+            self.session=V26Session(config,progress_timeout=v.timeout.value(),calibration=self.calibration);self.disconnecting=False
             v.clear_notice();self.session.start()
             self.meter=RateMeter(time.monotonic());self.last_sample=0;self.rate=0;self.last_error='';self.refresh()
         except (ValueError,OSError) as exc:v.show_error(exc)
@@ -67,7 +78,7 @@ class AcquisitionController(QObject):
         from .waveform_controller import WaveformController
         active=next((w for w in self.waveforms if not w.closed),None)
         if active is None:
-            active=WaveformController(WaveformWindow(self.view));self.waveforms.append(active)
+            active=WaveformController(WaveformWindow(self.view),calibration=self.calibration);self.waveforms.append(active)
         active.view.show();active.view.raise_();active.view.activateWindow()
         record=self.selected_record();path=(record['archive'] or record['source']) if latest and record else ''
         if path:active.load_path(path)
@@ -100,7 +111,11 @@ class AcquisitionController(QObject):
         if Path(parent).resolve().is_relative_to(Path(self.cache.name).resolve()):
             self.view.show_error('请选择软件临时目录以外的存档位置，避免退出时清理存档。');return
         self.view.output.setText(parent)
-        self.archive_job=ArchiveJob(source,parent);self.archive_job.start()
+        calibration=self.calibration
+        for wave in self.waveforms:
+            if not wave.closed and wave.recording is not None and wave.recording.path.resolve()==Path(source).resolve():
+                calibration=wave.recording.calibration;break
+        self.archive_job=ArchiveJob(source,parent,calibration=calibration);self.archive_job.start()
         self.view.show_notice('正在保存选中的波形记录…',timeout_ms=0);self.update_selected_record()
 
     def poll_archive(self):
@@ -141,7 +156,7 @@ class AcquisitionController(QObject):
         for w in v.connection_widgets:w.setEnabled(not alive)
         if not self.session:
             v.update_status(present_status(None,alive=False))
-            text=json.dumps(dict(calibration=CALIBRATION,waveform=[w.diagnostics for w in self.waveforms if not w.closed],messages=v.diagnostic_messages),ensure_ascii=False,indent=2)
+            text=json.dumps(dict(calibration=self.calibration.to_dict(),waveform=[w.diagnostics for w in self.waveforms if not w.closed],messages=v.diagnostic_messages),ensure_ascii=False,indent=2)
             if text!=self.last_log and v.update_diagnostics(text):self.last_log=text
             return
         s=self.session.snapshot()
@@ -169,7 +184,7 @@ class AcquisitionController(QObject):
         v.connection_state.setToolTip('TCP · '+endpoint)
         if s['error'] and s['error']!=self.last_error:v.log_error(s['error'])
         self.last_error=s['error']
-        diagnostics=dict(device=s['diagnostics'],status=s['status'],calibration=CALIBRATION,
+        diagnostics=dict(device=s['diagnostics'],status=s['status'],calibration=self.calibration.to_dict(),
                          transfer={k:s[k] for k in ('expected','received','written','pending','buffer_bytes','completed')},
                          waveform=[w.diagnostics for w in self.waveforms if not w.closed],messages=v.diagnostic_messages)
         text=json.dumps(diagnostics,ensure_ascii=False,indent=2)+'\n\n'+'\n'.join(e['time']+' '+e['message'] for e in self.session.events()[-40:])

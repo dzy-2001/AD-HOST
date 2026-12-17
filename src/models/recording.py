@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import numpy as np
-from .calibration import voltage_from_adc,current_from_adc
+from .calibration import voltage_from_adc,current_from_adc,ProbeCalibration,DEFAULT_CALIBRATION
 
 SAMPLE_RATE_HZ = 100_000_000.0
 MAX_SOURCE_BYTES = 1024 * 1024 * 1024
@@ -25,6 +25,7 @@ class Recording:
     trigger_index: int | None = None
     sample_rate_hz: float = SAMPLE_RATE_HZ
     metadata: dict | None = None
+    calibration: ProbeCalibration = DEFAULT_CALIBRATION
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class CurveView:
 
 
 def load_recording(path, *, cancel=None, progress=None, chunk_size=1024 * 1024,
-                   max_source_bytes=MAX_SOURCE_BYTES):
+                   max_source_bytes=MAX_SOURCE_BYTES,default_calibration=DEFAULT_CALIBRATION):
     """Read in chunks; never alter the input or silently discard a partial sample.
 
     A 160 MB ASCII record needs approximately 80 MB of decoded sample storage.
@@ -57,6 +58,7 @@ def load_recording(path, *, cancel=None, progress=None, chunk_size=1024 * 1024,
             raise ValueError('该记录被标记为未完成，不能作为完整波形打开')
     if '.partial.' in path.name:
         raise ValueError('该文件是未完成的采集记录')
+    calibration=ProbeCalibration.from_dict(metadata['calibration']) if metadata and 'calibration' in metadata else default_calibration
     is_v26 = metadata is not None and metadata.get('protocol') in ('V26','V28')
     if is_v26:
         from .v26_protocol import validate_record,record_rate_hz
@@ -127,7 +129,7 @@ def load_recording(path, *, cancel=None, progress=None, chunk_size=1024 * 1024,
     if is_v26 and count != status['SAMPLES']:
         raise ValueError('文件实际点数与采集元数据不一致')
     return Recording(path, samples, status['ACTIVE_PRE'] if is_v26 else None,
-                     saved_rate if is_v26 else SAMPLE_RATE_HZ, metadata)
+                     saved_rate if is_v26 else SAMPLE_RATE_HZ, metadata, calibration)
 
 
 def make_view(recording, *, start=0, stop=None, max_points=6000, sample_rate_hz=None):
@@ -163,6 +165,6 @@ def make_view(recording, *, start=0, stop=None, max_points=6000, sample_rate_hz=
     return CurveView(
         indices=indices,
         time_ms=(indices.astype(np.float64) - (recording.trigger_index or 0)) * (1000.0 / sample_rate_hz),
-        voltage=voltage_from_adc(raw[:, 0].astype(np.float64)),
-        current=current_from_adc(raw[:, 1].astype(np.float64)),
+        voltage=voltage_from_adc(raw[:, 0].astype(np.float64),recording.calibration),
+        current=current_from_adc(raw[:, 1].astype(np.float64),recording.calibration),
     )

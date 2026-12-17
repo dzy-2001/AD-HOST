@@ -1,6 +1,7 @@
 """One background reader/reducer with latest-only requests and results."""
 import threading
 from ..models.recording import load_recording,make_view,ParseCancelled
+from ..models.calibration import DEFAULT_CALIBRATION
 
 
 class WaveformWorker:
@@ -39,7 +40,7 @@ class WaveformWorker:
                     if generation==self.generation:self.progress=(done,total)
             try:
                 if kind=='load':
-                    record=load_recording(args[0],cancel=cancel,progress=progress)
+                    record=load_recording(args[0],cancel=cancel,progress=progress,default_calibration=args[1] if len(args)>1 else DEFAULT_CALIBRATION)
                     if cancel.is_set():raise ParseCancelled()
                     value=(record,make_view(record))
                 else:value=make_view(args[0],start=args[1],stop=args[2])
