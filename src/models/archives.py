@@ -50,14 +50,27 @@ def save_archive(source,parent,*,now=None,calibration=None):
 
 
 class ArchiveJob:
-    def __init__(self,source,parent,*,calibration=None):
+    """Save durable HEX first, then derive CSV from that exact archived record."""
+    def __init__(self,source,parent,*,calibration=None,archive_path=None):
         self.source=Path(source);self.parent=Path(parent);self.calibration=calibration
-        self.done=threading.Event();self.path=None;self.error=''
+        self.archive_path=Path(archive_path) if archive_path is not None else None
+        self.done=threading.Event();self.path=None;self.error='';self.csv_path=None;self.csv_error=''
+        self.phase='正在保存 HEX';self.progress=(0,0)
         self.thread=threading.Thread(target=self._run,name='waveform-archive',daemon=True)
 
     def start(self):self.thread.start()
 
     def _run(self):
-        try:self.path=save_archive(self.source,self.parent,calibration=self.calibration)
+        try:
+            self.path=self.archive_path or save_archive(self.source,self.parent,calibration=self.calibration)
+            self.phase='HEX 已保存，正在生成 CSV'
+            try:
+                from .recording import load_recording
+                from .csv_export import export_csv
+                recording=load_recording(self.path)
+                self.csv_path=export_csv(recording,self.path.with_suffix('.csv'),progress=self._progress)
+            except Exception as exc:self.csv_error=str(exc)
         except Exception as exc:self.error=str(exc)
         finally:self.done.set()
+
+    def _progress(self,done,total):self.progress=(done,total)

@@ -88,7 +88,7 @@ class AcquisitionController(QObject):
         snapshot=self.session.snapshot() if snapshot is None else snapshot
         for path in snapshot['records']:
             if path not in self.records:
-                self.records[path]=dict(source=path,archive='')
+                self.records[path]=dict(source=path,archive='',csv='')
                 self.view.record_list.addItem(f'记录 {len(self.records)} · '+Path(path).stem+' · 待保存')
                 self.view.record_list.setCurrentRow(self.view.record_list.count()-1)
 
@@ -99,12 +99,17 @@ class AcquisitionController(QObject):
     def update_selected_record(self,*args):
         record=self.selected_record()
         self.view.latest_button.setEnabled(record is not None)
-        self.view.save_record_button.setEnabled(record is not None and not record['archive'] and self.archive_job is None)
+        self.view.save_record_button.setEnabled(record is not None and not record.get('csv') and self.archive_job is None)
+        self.view.save_record_button.setText('补存 CSV' if record and record['archive'] and not record.get('csv') else '保存选中记录')
         self.view.path.setText((record['archive'] or '暂存（尚未存档）：'+Path(record['source']).name) if record else '')
 
     def save_record(self):
         record=self.selected_record()
-        if self.closing or self.archive_job or not record or record['archive']:return
+        if self.closing or self.archive_job or not record or record.get('csv'):return
+        if record['archive']:
+            saved=Path(record['archive'])
+            self.archive_job=ArchiveJob(record['source'],saved.parent.parent,archive_path=saved)
+            self.archive_job.start();self.view.show_notice('正在补存 CSV…',timeout_ms=0);self.update_selected_record();return
         # Snapshot selection before the modal dialog: new captures may arrive meanwhile.
         source=record['source'];parent=self.view.confirm_archive_directory()
         if not parent or self.closing:return
@@ -116,18 +121,24 @@ class AcquisitionController(QObject):
             if not wave.closed and wave.recording is not None and wave.recording.path.resolve()==Path(source).resolve():
                 calibration=wave.recording.calibration;break
         self.archive_job=ArchiveJob(source,parent,calibration=calibration);self.archive_job.start()
-        self.view.show_notice('正在保存选中的波形记录…',timeout_ms=0);self.update_selected_record()
+        self.view.show_notice('正在保存 HEX 和 CSV…',timeout_ms=0);self.update_selected_record()
 
     def poll_archive(self):
         job=self.archive_job
-        if job is None or not job.done.is_set():return
+        if job is None:return
+        if not job.done.is_set():
+            done,total=job.progress
+            self.view.show_notice(job.phase+(f' · {done/total:.0%}' if total else '…'),timeout_ms=0);return
         job.thread.join();self.archive_job=None
         if job.error:self.view.show_error('存档失败，暂存记录仍可重试：'+job.error)
         else:
             record=self.records[str(job.source)];record['archive']=str(job.path)
+            record['csv']=str(job.csv_path) if job.csv_path is not None else ''
             row=list(self.records).index(str(job.source))
-            self.view.record_list.item(row).setText(f'记录 {row+1} · '+job.path.parent.name+' · 已保存')
-            self.view.show_notice('已存档')
+            state='HEX 已保存 · CSV 待补存' if job.csv_error else 'HEX + CSV 已保存'
+            self.view.record_list.item(row).setText(f'记录 {row+1} · '+job.path.parent.name+' · '+state)
+            if job.csv_error:self.view.show_error('CSV 生成失败，HEX 已保留。可点击“补存 CSV”重试；'+job.csv_error)
+            else:self.view.show_notice('HEX 和 CSV 已保存')
         self.update_selected_record()
 
     def request_close(self):

@@ -24,7 +24,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self,calibration=DEFAULT_CALIBRATION):
         super().__init__();self.allow_close=False;self.diagnostic_messages=[];self.calibration=calibration
-        self.setWindowTitle('AD-HOST 0.7.4 · 采集与波形');self.setWindowIcon(application_icon())
+        self.setWindowTitle('AD-HOST 0.7.5 · 采集与波形');self.setWindowIcon(application_icon())
         self.resize(1180,870);self.setMinimumSize(950,680)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(18,14,18,12)
         title=QLabel('AD-HOST  /  双通道采集');title.setProperty('cssClass','title');layout.addWidget(title)
@@ -135,7 +135,7 @@ class MainWindow(QMainWindow):
         self.actions['read'].setToolTip('采集完成后手动发送 GET；停止脉冲输出后再读取，采样板保持供电。')
         self.actions['stop_repeat'].setToolTip('不再准备下一组；当前采集或读取继续，设备已有记录保留。')
         acq.addStretch()
-        note=QLabel('先查看，再保存。');note.setWordWrap(True);rec.addWidget(note)
+        note=QLabel('保存时自动生成 HEX 和 CSV。');note.setWordWrap(True);rec.addWidget(note)
         self.path=QLineEdit();self.path.setReadOnly(True);self.path.setPlaceholderText('尚无采集记录');rec.addWidget(self.path)
         self.record_list=QListWidget();self.record_list.setMinimumHeight(110);rec.addWidget(self.record_list)
         row=QHBoxLayout();rec.addLayout(row)

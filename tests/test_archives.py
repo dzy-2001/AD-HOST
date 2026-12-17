@@ -2,6 +2,7 @@ from datetime import datetime
 import importlib
 import importlib.util
 import json
+import csv
 from pathlib import Path
 import tempfile
 import unittest
@@ -50,6 +51,32 @@ class ArchiveTests(unittest.TestCase):
         job=self.api.ArchiveJob(self.root/'missing.hex',self.dest);job.start();job.thread.join(3)
         self.assertTrue(job.done.is_set());self.assertTrue(job.error);self.assertIsNone(job.path)
         self.assertFalse(self.dest.exists())
+    def test_archive_job_generates_same_name_csv_with_saved_calibration(self):
+        from src.models.calibration import ProbeCalibration
+        job=self.api.ArchiveJob(self.source,self.dest,calibration=ProbeCalibration(1000,20))
+        job.start();job.thread.join(3)
+        self.assertTrue(job.done.is_set());self.assertFalse(job.error)
+        path=job.path.with_suffix('.csv');self.assertTrue(path.exists())
+        with path.open(newline='',encoding='utf-8') as f:rows=list(csv.reader(f))
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[1][3:],['2048','2748'])
+        self.assertEqual(float(rows[1][1]),0);self.assertEqual(float(rows[1][2]),41.015625)
+        self.assertEqual(job.csv_path,path);self.assertFalse(job.csv_error)
+        self.assertEqual(job.path.read_bytes(),self.source.read_bytes())
+
+    def test_csv_failure_preserves_hex_and_retry_reuses_archive(self):
+        with patch('src.models.csv_export.np.savetxt',side_effect=OSError('CSV disk full')):
+            job=self.api.ArchiveJob(self.source,self.dest);job.start();job.thread.join(3)
+        self.assertTrue(job.done.is_set());self.assertFalse(job.error)
+        self.assertTrue(job.path.exists());self.assertTrue(Path(str(job.path)+'.json').exists())
+        self.assertFalse(job.path.with_suffix('.csv').exists())
+        self.assertIn('CSV disk full',job.csv_error)
+        retry=self.api.ArchiveJob(self.source,self.dest,archive_path=job.path)
+        retry.start();retry.thread.join(3)
+        self.assertTrue(retry.done.is_set());self.assertFalse(retry.error);self.assertFalse(retry.csv_error)
+        self.assertEqual(retry.path,job.path);self.assertTrue(retry.csv_path.exists())
+        self.assertEqual(list(self.dest.iterdir()),[job.path.parent])
+
 
 
 if __name__=='__main__':unittest.main()

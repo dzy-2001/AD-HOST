@@ -1,3 +1,4 @@
+import csv
 import os
 import sys
 os.environ.setdefault('QT_QPA_PLATFORM','windows' if sys.platform=='win32' else 'offscreen')
@@ -70,6 +71,10 @@ class QtArchivingTests(unittest.TestCase):
         self.assertRegex(saved.parent.name,r'^\d{8}_\d{4}(?:_\d+)?$')
         self.assertEqual(saved.read_bytes(),b'08000ABC'*10)
         self.assertTrue(Path(str(saved)+'.json').exists())
+        with saved.with_suffix('.csv').open(newline='',encoding='utf-8') as f:rows=list(csv.reader(f))
+        self.assertEqual(len(rows),11)
+        self.assertAlmostEqual(float(rows[1][0]),-3e-8)
+        self.assertEqual(rows[-1][3:],['2048','2748'])
         self.assertFalse(c.records[sources[1]]['archive'])
         with patch.object(w,'confirm_discard',return_value=False):c.request_close()
         self.assertFalse(c.closing)
@@ -103,6 +108,20 @@ class QtArchivingTests(unittest.TestCase):
         self.assertIn('存档失败',w.notice.text());self.assertTrue(w.save_record_button.isEnabled())
         self.assertTrue(Path(c.selected_record()['source']).exists())
         self.assertEqual(dest.read_text('utf-8'),'existing file')
+    def test_csv_failure_can_be_retried_without_creating_another_archive(self):
+        self.connect();self.capture(1);c=self.controller;w=self.window
+        dest=Path(w.output.text())
+        with patch.object(w,'confirm_archive_directory',return_value=str(dest)), \
+             patch('src.models.csv_export.np.savetxt',side_effect=OSError('CSV disk full')):
+            w.save_record_button.click();self.pump(lambda:c.archive_job is None)
+        saved=Path(c.selected_record()['archive'])
+        self.assertTrue(saved.exists());self.assertFalse(saved.with_suffix('.csv').exists())
+        self.assertTrue(w.save_record_button.isEnabled());self.assertEqual(w.save_record_button.text(),'补存 CSV')
+        with patch.object(w,'confirm_archive_directory',side_effect=AssertionError('不应再选择目录')):
+            w.save_record_button.click();self.pump(lambda:c.archive_job is None)
+        self.assertTrue(saved.with_suffix('.csv').exists());self.assertEqual(list(dest.iterdir()),[saved.parent])
+        self.assertFalse(w.save_record_button.isEnabled())
+
 
 
 if __name__=='__main__':unittest.main()
